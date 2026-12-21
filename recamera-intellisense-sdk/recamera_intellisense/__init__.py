@@ -67,7 +67,7 @@ from .system import (
 )
 from .clock import probe_timezone, sync_system_time
 
-__version__ = "2.4.0"
+__version__ = "2.4.1"
 
 __all__ = [
     "RecameraError",
