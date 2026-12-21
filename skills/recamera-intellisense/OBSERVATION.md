@@ -50,6 +50,8 @@ rci get_storage_status device_name=cam1
 rci get_resource_info device_name=cam1
 ```
 
+Trigger recording requires non-internal storage; internal `/dev/mmcblk0p8` is not eligible. Standalone capture is unaffected. AcousticsLab is stopped by default: for sound observations, run `rci start_app device_name=cam1 app_id=acousticslab`, poll `list_apps`, and verify `get_record_sources` before compiling rules.
+
 Read existing configuration before overwriting it. Inspect `get_notify_config` only when push delivery is relevant; its secrets are redacted and must remain out of prompts and logs.
 
 Match exact, case-sensitive labels reported by the selected model/source. Do not assume that a generic model detects **package**, **cardboard box**, a specific pet, or a **license plate**. `person`, `cat`, `dog`, and `car` are usable only when actually reported. Vehicle detection is not OCR, an ROI match is not an entry transition, and a class match is not identity recognition.
@@ -176,7 +178,7 @@ Illustrative configuration only: replace the model and polygon with discovered a
 
 ```bash
 # Preconditions already verified: yolo11n is installed and reports "person";
-# storage/source are ready; the user approved this shared-config change.
+# non-internal recording storage/source are ready; the user approved this change.
 rci set_detection_model device_name=cam1 model_name=yolo11n
 rci set_detection_rules device_name=cam1 'rules=[{"name":"s03-person-region","debounce_times":3,"confidence_range_filter":[0.25,1.0],"label_filter":["person"],"source_filter":["builtin"],"region_filter":[[[0.1,0.6],[0.9,0.6],[0.9,0.95],[0.1,0.95]]]}]'
 

@@ -2,8 +2,8 @@
 
 Sound-triggered recording is an ``inference_set`` rule with
 ``source_filter=["acousticslab"]`` whose ``label_filter`` names classes from
-the active head. A stopped AcousticsLab app produces no classifications —
-manage app lifecycle via the ``apps`` module.
+the active head. AcousticsLab is stopped by default and produces no
+classifications while stopped — start it explicitly via the ``apps`` module.
 """
 
 from __future__ import annotations
@@ -26,7 +26,8 @@ def get_active_acoustic_model() -> Optional[Dict[str, Any]]:
     Keys: `runtime_head_id`, `labels`, `n_classes?`, `sha256?`,
     `activated_at?`. `labels` feeds the `label_filter` of inference_set rules
     with `source_filter=["acousticslab"]`. `None` means the AcousticsLab app
-    is stopped (lifecycle-managed via `list_apps` / `start_app`).
+    is stopped; it is stopped by default, so start it explicitly via
+    `start_app` before sound discovery or rules.
     """
     data = http.get_json(PATH_ACTIVE)
     if not isinstance(data, dict):

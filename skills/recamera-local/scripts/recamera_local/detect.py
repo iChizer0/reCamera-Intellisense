@@ -198,7 +198,8 @@ def set_detection_rules(
 
     Also (by default):
       * enables the rule pipeline with JPG writer (`ensure_writer=True`);
-      * ensures a storage slot is available (`ensure_storage=True`).
+      * ensures a non-internal storage slot is available for trigger recording
+        (`ensure_storage=True`). Standalone capture is unaffected.
 
     A rule looks like::
 

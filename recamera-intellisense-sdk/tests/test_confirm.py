@@ -88,31 +88,92 @@ class InsecureTlsWarningTests(unittest.TestCase):
         self.assertEqual(err.getvalue(), "")
 
 
-class EnsureStorageNoticeTests(unittest.TestCase):
-    def _slots(self, enabled: bool, rotate: bool) -> list:
-        return [
-            {
-                "dev_path": storage.DEFAULT_INTERNAL_DEV_PATH,
-                "enabled": enabled,
-                "state": "IDLE",
-                "quota_rotate": rotate,
-                "quota_limit_bytes": 1024,
-            }
-        ]
+class StorageStatusTests(unittest.TestCase):
+    def test_current_and_legacy_data_dir_fields(self) -> None:
+        cases = (
+            ({"sDataDirPath": "DCIM/100RECAM"}, "DCIM/100RECAM"),
+            ({"sDataDirName": "reCamera"}, "reCamera"),
+            (
+                {"sDataDirPath": "DCIM/100RECAM", "sDataDirName": "legacy"},
+                "DCIM/100RECAM",
+            ),
+        )
+        for fields, expected in cases:
+            with self.subTest(fields=fields):
+                payload = dict(fields, lSlots=[{}])
+                with (
+                    patch.object(storage._config, "resolve", return_value={"name": "cam1"}),
+                    patch.object(storage._http, "get_json", return_value=payload),
+                ):
+                    slots = storage.get_storage_status("cam1")
+                self.assertEqual(slots[0]["data_dir"], expected)
 
-    def test_notice_when_enabling_slot_and_rotation(self) -> None:
-        calls = []
+
+class EnsureStorageNoticeTests(unittest.TestCase):
+    def _slot(
+        self,
+        dev_path: str,
+        enabled: bool,
+        rotate: bool,
+        *,
+        internal: bool = False,
+        selected: bool = False,
+    ) -> dict:
+        return {
+            "dev_path": dev_path,
+            "internal": internal,
+            "enabled": enabled,
+            "selected": selected,
+            "state": "IDLE",
+            "quota_rotate": rotate,
+            "quota_limit_bytes": 1024,
+        }
+
+    def _slots(self, enabled: bool, rotate: bool) -> list:
+        return [self._slot("/dev/sda1", enabled, rotate, selected=True)]
+
+    def test_notice_when_enabling_non_internal_slot_and_rotation(self) -> None:
+        internal_before = self._slot(
+            storage.DEFAULT_INTERNAL_DEV_PATH, True, True, internal=True
+        )
+        internal_after = self._slot(
+            storage.DEFAULT_INTERNAL_DEV_PATH, False, True, internal=True
+        )
         with (
-            patch.object(storage, "get_storage_status", side_effect=[self._slots(False, False), self._slots(True, False)]),
-            patch.object(storage, "set_storage_slot", lambda *a, **k: calls.append("slot")),
-            patch.object(storage, "configure_storage_quota", lambda *a, **k: calls.append("quota")),
+            patch.object(
+                storage,
+                "get_storage_status",
+                side_effect=[
+                    [internal_before, *self._slots(False, False)],
+                    [internal_after, *self._slots(True, False)],
+                ],
+            ),
+            patch.object(storage, "set_storage_slot") as select,
+            patch.object(storage, "configure_storage_quota") as quota,
             patch.object(storage.time, "sleep", lambda *_: None),
         ):
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 storage.ensure_storage("cam1")
-        self.assertEqual(calls, ["slot", "quota"])
-        self.assertIn("auto-enabled internal storage slot", err.getvalue())
+        select.assert_called_once_with("cam1", by_dev_path="/dev/sda1")
+        quota.assert_called_once_with(
+            "cam1", dev_path="/dev/sda1", quota_limit_bytes=-1, quota_rotate=True
+        )
+        self.assertIn("auto-enabled non-internal storage slot", err.getvalue())
+
+    def test_internal_only_slot_is_rejected_for_trigger_recording(self) -> None:
+        slots = [
+            self._slot(
+                storage.DEFAULT_INTERNAL_DEV_PATH, True, True, internal=True
+            )
+        ]
+        with (
+            patch.object(storage, "get_storage_status", return_value=slots),
+            patch.object(storage, "set_storage_slot") as select,
+        ):
+            with self.assertRaisesRegex(ValueError, "non-internal storage"):
+                storage.ensure_storage("cam1")
+        select.assert_not_called()
 
     def test_notice_when_only_rotation_missing(self) -> None:
         with (

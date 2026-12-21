@@ -68,7 +68,7 @@ def _parse_slot(s: Dict[str, Any], data_dir: str) -> Dict[str, Any]:
 def get_storage_status() -> List[Dict[str, Any]]:
     """List the storage slots (each as a dict)."""
     data = http.get_json(PATH_STATUS) or {}
-    data_dir = data.get("sDataDirName", "") or ""
+    data_dir = data.get("sDataDirPath") or data.get("sDataDirName") or ""
     slots = data.get("lSlots") or []
     return [_parse_slot(s, data_dir) for s in slots if isinstance(s, dict)]
 
@@ -88,8 +88,9 @@ def active_slot(dev_path: Optional[str] = None) -> Dict[str, Any]:
         match = next((s for s in slots if s["enabled"]), None)
     if match is None:
         raise ValueError(
-            "No storage slot is enabled. Call set_detection_rules (auto-enables "
-            "internal storage) or set_storage_slot first."
+            "No storage slot is enabled. For trigger recording, select a "
+            "non-internal slot with set_storage_slot; standalone capture_image "
+            "retains its own default."
         )
     return match
 
@@ -132,21 +133,44 @@ def configure_storage_quota(
     http.expect_ok(resp, "configure storage quota")
 
 
+def _is_trigger_recording_slot(slot: Dict[str, Any]) -> bool:
+    """Internal storage is not an eligible target for trigger recording."""
+    return (
+        not slot.get("internal", False)
+        and slot["dev_path"] != DEFAULT_INTERNAL_DEV_PATH
+    )
+
+
 def ensure_storage(*, timeout_s: float = 3.0) -> None:
-    """Ensure one slot is enabled with rotate-quota on (mirrors the fleet SDK)."""
+    """Ensure a non-internal slot is enabled with quota rotation for recording.
+
+    This helper is for trigger recording only; standalone capture keeps its own
+    output resolution and internal-storage fallback.
+    """
     slots = get_storage_status()
-    if not any(s["enabled"] for s in slots):
+    if not any(
+        _is_trigger_recording_slot(s) and s["enabled"] for s in slots
+    ):
         default = next(
-            (s for s in slots if s["dev_path"] == DEFAULT_INTERNAL_DEV_PATH), None
+            (
+                s for s in slots
+                if _is_trigger_recording_slot(s) and s["selected"]
+            ),
+            None,
         )
         if default is None:
+            default = next(
+                (s for s in slots if _is_trigger_recording_slot(s)), None
+            )
+        if default is None:
             raise ValueError(
-                f"Default storage '{DEFAULT_INTERNAL_DEV_PATH}' not found; "
-                "call set_storage_slot to pick one."
+                "No non-internal storage slot found for trigger recording. "
+                "Provision a non-internal storage slot, then call "
+                "set_storage_slot to select it."
             )
         set_storage_slot(by_dev_path=default["dev_path"])
         print(
-            f"note: auto-enabled internal storage slot {default['dev_path']} "
+            f"note: auto-enabled non-internal storage slot {default['dev_path']} "
             "with quota rotation",
             file=sys.stderr,
         )
@@ -170,7 +194,11 @@ def ensure_storage(*, timeout_s: float = 3.0) -> None:
         )
         return
     for s in slots:
-        if s["enabled"] and not s["quota_rotate"]:
+        if (
+            _is_trigger_recording_slot(s)
+            and s["enabled"]
+            and not s["quota_rotate"]
+        ):
             configure_storage_quota(
                 dev_path=s["dev_path"],
                 quota_limit_bytes=s["quota_limit_bytes"],

@@ -15,13 +15,16 @@ const PATH_CONTROL: &str = "/cgi-bin/entry.cgi/record/storage/control";
 
 // MARK: Slot status + selection
 
+fn storage_data_dir(data: &Value) -> &str {
+    data.get("sDataDirPath")
+        .and_then(|v| v.as_str())
+        .or_else(|| data.get("sDataDirName").and_then(|v| v.as_str()))
+        .unwrap_or("")
+}
+
 pub async fn get_status(client: &ApiClient, device: &DeviceRecord) -> Result<Vec<StorageSlot>> {
     let data = client.get_json(device, PATH_STATUS, None).await?;
-    let data_dir = data
-        .get("sDataDirName")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
+    let data_dir = storage_data_dir(&data).to_string();
     Ok(data
         .get("lSlots")
         .and_then(|v| v.as_array())
@@ -57,6 +60,30 @@ fn parse_slot(s: &Value, data_dir: &str) -> StorageSlot {
         quota_limit_bytes: get_i64("iQuotaLimitBytes"),
         quota_rotate: get_bool("bQuotaRotate"),
         data_dir: data_dir.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_dir_supports_current_and_legacy_fields() {
+        assert_eq!(
+            storage_data_dir(&json!({"sDataDirPath": "DCIM/100RECAM"})),
+            "DCIM/100RECAM"
+        );
+        assert_eq!(
+            storage_data_dir(&json!({"sDataDirName": "reCamera"})),
+            "reCamera"
+        );
+        assert_eq!(
+            storage_data_dir(&json!({
+                "sDataDirPath": "DCIM/100RECAM",
+                "sDataDirName": "legacy"
+            })),
+            "DCIM/100RECAM"
+        );
     }
 }
 

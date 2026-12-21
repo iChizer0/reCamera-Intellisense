@@ -28,6 +28,8 @@ sys.path.insert(0, str(SKILL_ROOT / "scripts"))
 
 import recamera_local as rl  # noqa: E402
 from recamera_local import _local  # noqa: E402
+from recamera_local import capture as capture_api  # noqa: E402
+from recamera_local import storage as storage_api  # noqa: E402
 from recamera_local._errors import RecameraError  # noqa: E402
 
 TOKEN = "test-token"
@@ -36,7 +38,7 @@ TOKEN = "test-token"
 class _State:
     def __init__(self, mnt: Path):
         self.mnt = mnt
-        self.record_root = mnt / "rc_mmcblk0p8" / "reCamera"
+        self.record_root = mnt / "rc_mmcblk1p1" / "DCIM" / "100RECAM"
         self.record_root.mkdir(parents=True, exist_ok=True)
         self.events = []  # daemon event store
         self.capture = {"ready": True, "last": None}
@@ -182,12 +184,21 @@ class FakeDevice(BaseHTTPRequestHandler):
         elif path == "/cgi-bin/entry.cgi/system/time":
             self._json(dict(st.time_state))
         elif path == "/cgi-bin/entry.cgi/record/storage/status":
-            mount = str(st.mnt / "rc_mmcblk0p8")
-            slot = {"sDevPath": "/dev/mmcblk0p8", "sMountPath": mount,
-                    "bInternal": True, "bSelected": True, "bEnabled": st.storage_enabled,
-                    "sState": "IDLE", "iStatsSizeBytes": 8000, "iStatsFreeBytes": 4000,
-                    "bQuotaRotate": True, "iQuotaLimitBytes": -1}
-            self._json({"sDataDirName": "reCamera", "lSlots": [slot]})
+            internal = {"sDevPath": "/dev/mmcblk0p8",
+                        "sMountPath": str(st.mnt / "rc_mmcblk0p8"),
+                        "bInternal": True, "bSelected": False, "bEnabled": False,
+                        "sState": "IDLE", "iStatsSizeBytes": 8000,
+                        "iStatsFreeBytes": 4000, "bQuotaRotate": True,
+                        "iQuotaLimitBytes": -1}
+            external = {"sDevPath": "/dev/mmcblk1p1",
+                        "sMountPath": str(st.mnt / "rc_mmcblk1p1"),
+                        "bInternal": False, "bRemovable": False,
+                        "bSelected": st.storage_enabled,
+                        "bEnabled": st.storage_enabled, "sState": "IDLE",
+                        "iStatsSizeBytes": 8000, "iStatsFreeBytes": 4000,
+                        "bQuotaRotate": True, "iQuotaLimitBytes": -1}
+            self._json({"sDataDirPath": "DCIM/100RECAM",
+                        "lSlots": [internal, external]})
         elif path == "/cgi-bin/entry.cgi/record/rule/config":
             self._json(st.rule_config)
         elif path == "/cgi-bin/entry.cgi/record/rule/schedule-rule-config":
@@ -287,7 +298,11 @@ class FakeDevice(BaseHTTPRequestHandler):
             st.http_activations += 1
             self._json({"code": 0})
         elif path == "/cgi-bin/entry.cgi/record/storage/config":
-            st.storage_enabled = body.get("dSelectSlotToEnable") is not None
+            select = body.get("dSelectSlotToEnable")
+            if select and select.get("sByDevPath") == "/dev/mmcblk0p8":
+                self._json({"code": 30001, "message": "internal recording storage disabled"})
+                return
+            st.storage_enabled = select is not None
             self._json({"code": 0})
         elif path == "/cgi-bin/entry.cgi/record/storage/control":
             self._json({"code": 0})
@@ -424,6 +439,7 @@ class LocalSkillTest(unittest.TestCase):
         import shutil
         mnt = self.mnt
         shutil.rmtree(mnt / "rc_mmcblk0p8", ignore_errors=True)
+        shutil.rmtree(mnt / "rc_mmcblk1p1", ignore_errors=True)
         self.server.state = _State(mnt)  # type: ignore[attr-defined]
         os.environ["RECAMERA_HOST"] = "127.0.0.1"
         os.environ["RECAMERA_PORT"] = str(self.port)
@@ -539,6 +555,98 @@ class TestCapture(LocalSkillTest):
             rl.capture_image(output="/tmp/elsewhere", timeout=2.0)
         self.assertEqual(ctx.exception.code, 30022)
         self.assertIn("Hint", str(ctx.exception))
+
+    def test_capture_image_keeps_internal_fallback_without_record_slot(self):
+        initial = {
+            "id": "cap-1",
+            "output_directory": capture_api.OUTPUT_FALLBACK,
+            "format": "JPG",
+            "video_length_seconds": None,
+            "status": "RUNNING",
+            "timestamp_unix_ms": 1,
+            "file_name": "capture.jpg",
+        }
+        completed = dict(initial, status="COMPLETED")
+        with (
+            unittest.mock.patch.object(
+                storage_api, "get_storage_status", return_value=[]
+            ),
+            unittest.mock.patch.object(
+                capture_api, "start_capture", return_value=initial
+            ) as start,
+            unittest.mock.patch.object(
+                capture_api,
+                "get_capture_status",
+                return_value={"last_capture": completed},
+            ),
+            unittest.mock.patch.object(capture_api.os.path, "getsize", return_value=3),
+            unittest.mock.patch.object(capture_api.time, "sleep"),
+        ):
+            result = rl.capture_image(timeout=5.0)
+        start.assert_called_once_with(
+            output=capture_api.OUTPUT_FALLBACK, format="JPG"
+        )
+        self.assertEqual(
+            result["path"], capture_api.OUTPUT_FALLBACK + "/capture.jpg"
+        )
+
+
+class TestStoragePolicy(unittest.TestCase):
+    def _slot(self, dev_path, enabled, *, internal=False, selected=False):
+        return {
+            "dev_path": dev_path,
+            "internal": internal,
+            "enabled": enabled,
+            "selected": selected,
+            "state": "IDLE",
+            "quota_rotate": False,
+            "quota_limit_bytes": 1024,
+        }
+
+    def test_storage_status_reads_current_and_legacy_data_dir(self):
+        cases = (
+            ({"sDataDirPath": "DCIM/100RECAM"}, "DCIM/100RECAM"),
+            ({"sDataDirName": "reCamera"}, "reCamera"),
+            (
+                {"sDataDirPath": "DCIM/100RECAM", "sDataDirName": "legacy"},
+                "DCIM/100RECAM",
+            ),
+        )
+        for fields, expected in cases:
+            with self.subTest(fields=fields):
+                payload = dict(fields, lSlots=[{}])
+                with unittest.mock.patch.object(
+                    storage_api.http, "get_json", return_value=payload
+                ):
+                    slots = storage_api.get_storage_status()
+                self.assertEqual(slots[0]["data_dir"], expected)
+
+    def test_ensure_storage_selects_non_internal_slot(self):
+        internal = self._slot("/dev/mmcblk0p8", True, internal=True)
+        external = self._slot("/dev/sda1", False, selected=True)
+        ready = self._slot("/dev/sda1", True, selected=True)
+        with (
+            unittest.mock.patch.object(
+                storage_api, "get_storage_status",
+                side_effect=[[internal, external], [internal, ready]],
+            ),
+            unittest.mock.patch.object(storage_api, "set_storage_slot") as select,
+            unittest.mock.patch.object(storage_api, "configure_storage_quota"),
+        ):
+            storage_api.ensure_storage()
+        select.assert_called_once_with(by_dev_path="/dev/sda1")
+
+    def test_ensure_storage_rejects_internal_only_slot(self):
+        internal = self._slot("/dev/mmcblk0p8", True, internal=True)
+        with (
+            unittest.mock.patch.object(
+                storage_api, "get_storage_status", return_value=[internal]
+            ),
+            unittest.mock.patch.object(storage_api, "set_storage_slot") as select,
+        ):
+            with self.assertRaisesRegex(ValueError, "non-internal storage"):
+                storage_api.ensure_storage()
+        select.assert_not_called()
 
 
 class TestDetect(LocalSkillTest):

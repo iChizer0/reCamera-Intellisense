@@ -607,7 +607,7 @@ impl ReCameraServer {
     }
 
     #[tool(
-        description = "Get the currently active sound-event detection (acoustic) model. Returns null if no acoustic model is active (the AcousticsLab app may be stopped — it is lifecycle-managed in the App Center). Use its labels in an inference_set rule with source_filter=['acousticslab'].",
+        description = "Get the currently active sound-event detection (acoustic) model. AcousticsLab is stopped by default; start_app app_id=acousticslab and poll list_apps before sound discovery/rules. Returns null while stopped or if no model is active. Use its labels in an inference_set rule with source_filter=['acousticslab'].",
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     async fn get_active_acoustic_model(
@@ -667,7 +667,7 @@ impl ReCameraServer {
     }
 
     #[tool(
-        description = "Install positive-match INFERENCE_SET recording rules, not a durable observation task. Rules without source_filter default to 'builtin'; use ['acousticslab'] for sound. Source ids and non-builtin labels are checked against get_record_sources; validate builtin vision labels against get_detection_models_info yourself. Auto-enables JPG writer/default storage. ROI filters matches; debounce counts frames/hops, not seconds. No absence/entry/exit/exact-dwell semantics. Only one trigger is active: preserve unrelated tasks, obtain permission, read back, and test controlled events. External code must own scheduling/state/history/notifications.",
+        description = "Install positive-match INFERENCE_SET recording rules, not a durable observation task. Rules without source_filter default to 'builtin'; use ['acousticslab'] for sound after explicitly starting AcousticsLab (stopped by default). Source ids and non-builtin labels are checked against get_record_sources; validate builtin vision labels against get_detection_models_info yourself. Auto-enables JPG writer and non-internal recording storage; internal /dev/mmcblk0p8 is rejected, while standalone capture is unaffected. ROI filters matches; debounce counts frames/hops, not seconds. No absence/entry/exit/exact-dwell semantics. Only one trigger is active: preserve unrelated tasks, obtain permission, read back, and test controlled events. External code must own scheduling/state/history/notifications.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -972,7 +972,7 @@ impl ReCameraServer {
     }
 
     #[tool(
-        description = "List all trained AcousticsLab heads across workspaces; the active one is marked. Empty when the AcousticsLab app is stopped.",
+        description = "List all trained AcousticsLab heads across workspaces; the active one is marked. AcousticsLab is stopped by default; start it explicitly first. Empty while stopped.",
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     async fn list_acoustic_models(
@@ -1046,7 +1046,7 @@ impl ReCameraServer {
     }
 
     #[tool(
-        description = "Set the single shared record trigger: inference_set|timer|gpio|tty|http|always_on. Replacing it can disable an unrelated observation/recording task, so inspect current state and obtain permission first. For sound use inference_set with source_filter=['acousticslab']; legacy 'sed' is retired. Positive inference rules do not create durable task, absence, transition, or exact-dwell semantics. Read back after writing.",
+        description = "Set the single shared record trigger: inference_set|timer|gpio|tty|http|always_on. Replacing it can disable an unrelated observation/recording task, so inspect current state and obtain permission first. Trigger recording requires non-internal storage; internal /dev/mmcblk0p8 is rejected, while standalone capture is unaffected. For sound use inference_set with source_filter=['acousticslab'] after starting AcousticsLab (stopped by default); legacy 'sed' is retired. Positive inference rules do not create durable task, absence, transition, or exact-dwell semantics. Read back after writing.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -1097,7 +1097,7 @@ impl ReCameraServer {
     }
 
     #[tool(
-        description = "Select the storage slot to enable. Leave both selectors empty to disable all slots.",
+        description = "Select a non-internal storage slot for trigger recording; internal /dev/mmcblk0p8 is rejected. Standalone capture and reading existing internal files are unaffected. Leave both selectors empty to disable all slots.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,

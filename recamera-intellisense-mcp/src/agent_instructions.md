@@ -82,8 +82,8 @@ Report configured, runner verified, controlled scene passed, delivery acknowledg
 ## 6. Basic device operations
 
 1. Register with `add_device`, or confirm a profile with `list_devices`.
-2. Verify storage with `get_storage_status` before rule writes; `set_detection_rules` normally ensures JPG writer and default storage.
-3. For AI evidence, select an inventoried model, optionally set weekly schedule, install validated rules, then read back and test. For non-AI recording use `set_record_trigger` (`timer`, `gpio`, `tty`, `http`, `always_on`). For sound, discover source labels and use `inference_set` with `source_filter=["acousticslab"]`; legacy `sed` is retired.
+2. Verify storage with `get_storage_status` before rule writes. Trigger recording requires non-internal storage; internal `/dev/mmcblk0p8` is rejected. `set_detection_rules` normally ensures JPG writer and non-internal recording storage, and fails if none is available. Standalone capture is unaffected.
+3. For AI evidence, select an inventoried model, optionally set weekly schedule, install validated rules, then read back and test. For non-AI recording use `set_record_trigger` (`timer`, `gpio`, `tty`, `http`, `always_on`). AcousticsLab is stopped by default: for sound, run `start_app app_id=acousticslab`, poll `list_apps`, discover source labels with `get_record_sources`, and use `inference_set` with `source_filter=["acousticslab"]`; legacy `sed` is retired.
 4. Retrieve event snapshots with `fetch_file` (absolute event paths) or browse record-relative paths with `list_records`/`fetch_record`.
 
 For “fix the device time”, call `sync_system_time`: the UTC clock is fixed before timezone decisions. Do not resolve timezone through HTTPS first while the clock is wrong. Its SNTP/plain-HTTP/WiFi/DHCP probes are broken-clock safe. Relay `needs_user_confirmation` or `needs_user_help` instead of retrying. Timezone writes are read-back verified because firmware can silently reject unknown zones. For HTTPS, keep `allow_unsecured=false` unless explicitly trusting a self-signed certificate on a trusted LAN.

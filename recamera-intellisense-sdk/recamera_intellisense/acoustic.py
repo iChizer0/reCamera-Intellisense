@@ -30,7 +30,8 @@ def get_active_acoustic_model(device_name: Optional[str] = None) -> Optional[Dic
     Keys: `runtime_head_id`, `labels`, `n_classes?`, `sha256?`,
     `activated_at?`. `labels` feeds the `label_filter` of inference_set rules
     with `source_filter=["acousticslab"]`. `None` means the AcousticsLab app
-    is stopped (lifecycle-managed in the App Center).
+    is stopped; it is stopped by default, so start it explicitly in the App
+    Center before sound discovery or rules.
     """
     dev = _config.resolve(device_name)
     data = _http.get_json(dev, PATH_ACTIVE)

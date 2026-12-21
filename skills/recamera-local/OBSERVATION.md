@@ -45,6 +45,8 @@ rcl get_storage_status
 rcl get_resource_info
 ```
 
+Trigger recording requires a non-internal storage slot; internal `/dev/mmcblk0p8` is not eligible. Standalone capture is unaffected. For sound observations, AcousticsLab is stopped by default: run `rcl start_app app_id=acousticslab`, poll `list_apps`, and verify `get_record_sources` before compiling rules.
+
 Read current configuration before replacing it. Only one record trigger and one built-in vision model are active at a time. A new task can therefore break an existing one; disclose the impact and obtain permission before changing shared model, rules, schedule, writer, storage, or notify configuration. `export_device_config` can snapshot configuration before approved changes.
 
 Use exact, case-sensitive labels reported by the active model/source. Never assume support for a generic parcel, cardboard box, specific identity, or plate OCR. Vehicle detection is not OCR; an ROI match is not an entry event; a class match is not identity recognition.
@@ -82,7 +84,7 @@ A weekly detection schedule is not a one-shot “next 20 minutes” timer; the r
 
 ### Rules and events
 
-`set_detection_rules` installs positive-match `inference_set` recording rules and normally enables JPG/storage. It does not directly express disappeared, returned, entered, exited, exact dwell, recovered, identity, or cancelled.
+`set_detection_rules` installs positive-match `inference_set` recording rules and normally enables JPG plus non-internal recording storage. It does not directly express disappeared, returned, entered, exited, exact dwell, recovered, identity, or cancelled.
 
 - `region_filter` filters supported source results by normalized ROI. It does not detect a crossing by itself.
 - `debounce_times` counts matching frames/hops, not seconds. Do not turn it into an exact dwell threshold without measured timing and scene validation.

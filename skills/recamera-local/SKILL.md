@@ -62,7 +62,7 @@ One call: `rcl sync_system_time` (defaults `timezone=auto method=auto`). Hard-wo
 - **Silent timezone rejection is real**: the firmware answers success and keeps the old zone. `set_system_time`/`sync_system_time` re-read and verify — a `verification failed` error means "pick a valid IANA name", not a crash.
 - **Capture**: `capture_image` (JPG → `{event, path, size}`; `path` is local — open it, don't re-fetch; `inline=true` adds base64), `start_capture` (`format=JPG|RAW|MP4`, `output` is an **on-device** dir), `get_capture_status`, `stop_capture`.
 - **Detect**: `get_detection_models_info` (vision label **names**), `get/set_detection_model`, `get/set_detection_rules`, `get/set_detection_schedule`, `wait_event`, `get_detection_events`, `clear_detection_events`.
-- **Sound**: `get_record_sources` (source ids + producible classes — check BEFORE compiling rules), `get_active_acoustic_model`, `list_acoustic_models`, `set_acoustic_model` (switch head / `default=true`).
+- **Sound**: AcousticsLab is **stopped by default** — `start_app app_id=acousticslab` and poll `list_apps` before sound discovery/rules. Then use `get_record_sources` (source ids + producible classes — check BEFORE compiling rules), `get_active_acoustic_model`, `list_acoustic_models`, `set_acoustic_model` (switch head / `default=true`).
 - **Triggers**: `get/set_record_config`, `get/set_record_trigger`, `get/set_schedule_rule`, `activate_http_trigger`.
 - **Records/files**: `list_records`, `read_file` (absolute path under `/mnt`), `delete_file` (**confirm**).
 - **Storage**: `get_storage_status`, `set_storage_slot`, `configure_storage_quota`.
@@ -84,23 +84,27 @@ rcl wait_event timeout_s=60 'observed={}'        # drain the retained window onc
 
 # Person detection, with read-back verification
 rcl get_detection_models_info                    # pick a label name
+rcl get_storage_status                           # non-internal slot required for recording
 rcl set_detection_model model_name=yolo11n
 rcl set_detection_rules 'rules=[{"name":"person","label_filter":["person"]}]'
 rcl get_detection_rules                          # verify the rules took effect
 
 # Sound-triggered recording (e.g. cat meows → MP4)
-rcl get_record_sources                           # acousticslab running? pick a class name
+rcl start_app app_id=acousticslab                # stopped by default; poll list_apps
+rcl get_storage_status                           # non-internal slot required
+rcl get_record_sources                           # running? pick a class name
 rcl set_record_config rule_enabled=true writer_format=MP4
-rcl set_detection_rules 'rules=[{"name":"cat","source_filter":["acousticslab"],"label_filter":["Cat"],"debounce_times":3}]'
+rcl set_detection_rules ensure_writer=false 'rules=[{"name":"cat","source_filter":["acousticslab"],"label_filter":["Cat"],"debounce_times":3}]'
 
 # Record clips on a GPIO pulse, with read-back verification
+rcl get_storage_status                           # select/provision non-internal storage first
 rcl set_record_config rule_enabled=true writer_format=MP4
 rcl set_record_trigger 'trigger={"kind":"gpio","num":106,"state":"PULL_UP","signal":"FALLING","debounce_ms":50}'
 rcl get_record_trigger                           # verify the trigger took effect
 
-# Browse what was recorded
+# Browse what was recorded (example non-internal-slot path)
 rcl list_records path=2026-04-20
-rcl read_file path=/mnt/rc_mmcblk0p8/reCamera/2026-04-20/snap-001.jpg
+rcl read_file path=/mnt/rc_mmcblk1p1/DCIM/100RECAM/2026-04-20/snap-001.jpg
 ```
 
 ## Hard rules
@@ -112,6 +116,8 @@ rcl read_file path=/mnt/rc_mmcblk0p8/reCamera/2026-04-20/snap-001.jpg
 5. After changing detection or trigger configuration, read it back (`get_detection_rules` / `get_record_trigger`) before telling the user it is done.
 6. Confirm gates: `reboot_device`, `delete_file`, and `stop_app`/`restart_app` on system apps refuse without `confirm=true` — ask the user first. `clear_detection_events` only purges the transient event buffer (recordings on disk are unaffected).
 7. `set_gpio_value` reconfigures the pin as output and `get_gpio_value` as input — both have hardware side effects.
+8. Trigger recording cannot write to internal `/dev/mmcblk0p8`; provision/select a non-internal slot. `set_detection_rules` auto-selects only non-internal storage and fails when none is available. Standalone `capture_image`/`start_capture` are not subject to this blacklist.
+9. AcousticsLab is stopped by default. Start it explicitly and verify `get_record_sources` before compiling sound rules or selecting an acoustic head.
 
 ## Scope and hand-off
 
@@ -123,11 +129,11 @@ This skill **orchestrates existing device capabilities** (record rules, capture,
 |---|---|
 | "Local reCamera API not reachable" | This skill must run on the camera (intellisense firmware). Check `RECAMERA_*` overrides. |
 | HTTP 401/403 | Token mismatch — unset `RECAMERA_TOKEN` to use the device key store. |
-| Rules set but no events | No enabled storage slot (`get_storage_status`), inactive schedule window, filters too tight, debounce too high, or the source app stopped (`list_apps` / `get_record_sources`). |
+| Rules set but no events | No enabled non-internal recording slot (`get_storage_status`), inactive schedule window, filters too tight, debounce too high, or the source app stopped (`list_apps` / `get_record_sources`). |
 | `unknown source_filter` / `cannot be produced` | Check `get_record_sources`; start the app that owns the source (`start_app`). |
-| Acoustic model is `null` / sound rule never fires | The AcousticsLab app is stopped or has no active head — `start_app app_id=acousticslab`, then verify via `get_record_sources` / `list_acoustic_models`. |
-| `start_capture` code 30022 | `output` must be under a mounted slot — omit it to use the default. |
-| `list_records` fails | No slot enabled — `set_detection_rules` auto-enables internal storage, or use `set_storage_slot`. |
+| Acoustic model is `null` / sound rule never fires | AcousticsLab is stopped by default or has no active head — `start_app app_id=acousticslab`, poll `list_apps`, then verify via `get_record_sources` / `list_acoustic_models`. |
+| `start_capture` code 30022 | `output` must be under a mounted slot — omit it to use the default. Standalone capture may still use internal storage. |
+| `list_records` fails | No slot enabled — select a non-internal slot with `set_storage_slot`, or pass `dev_path` to browse an existing slot. |
 | `read_file` rejects a path | Only absolute paths under `/mnt`, no `..`. |
 | Clock fix loops / TLS errors while "finding the timezone" | Wrong order — clock first via `sync_system_time`; its probes are all broken-clock safe (plain HTTP/UDP/RF). |
 | Timezone "applied" but nothing changed | The firmware silently rejects unknown IANA names with success — the commands verify by re-reading; pick a valid IANA name. |

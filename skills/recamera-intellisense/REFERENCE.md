@@ -68,7 +68,9 @@ PYTHONPATH="./scripts" python3 -m recamera_intellisense
 | `list_acoustic_models` | `device_name` | — |
 | `set_acoustic_model` | `device_name` | `workspace_id`, `head_id`, `default` |
 
-`set_acoustic_model` switches the live inference head (ids from `list_acoustic_models`; unknown ids fail loudly listing the available ones) or restores the factory head with `default=true`. Requires the AcousticsLab app running (`start_app`).
+`set_acoustic_model` switches the live inference head (ids from `list_acoustic_models`; unknown ids fail loudly listing the available ones) or restores the factory head with `default=true`. AcousticsLab is stopped by default: run `start_app app_id=acousticslab`, poll `list_apps`, and verify `get_record_sources` before sound rules or head activation.
+
+`set_detection_rules` ensures a non-internal storage slot for trigger recording by default. It does not select internal `/dev/mmcblk0p8`; provision/select external media first if no eligible slot exists. Standalone capture is unaffected.
 
 Detection labels are names returned by the selected model, not numeric indexes. A schedule is a list such as:
 
@@ -115,7 +117,7 @@ Examples:
 | `start_app` / `restart_app` | `device_name`, `app_id` | `confirm` |
 | `stop_app` | `device_name`, `app_id` | `confirm` |
 
-`list_apps` returns installed apps plus firmware system apps (`builtin`, `acousticslab`) with `status`, `version`, and `system` flag. A stopped app produces no frames for recording rules (see `get_record_sources`). `get_app_logs` tails the app's log (clamped to [1, 2000], spans rotation).
+`list_apps` returns installed apps plus firmware system apps (`builtin`, `acousticslab`) with `status`, `version`, and `system` flag. AcousticsLab is stopped by default and produces no frames while stopped (see `get_record_sources`). `get_app_logs` tails the app's log (clamped to [1, 2000], spans rotation).
 
 Lifecycle: `start_app`/`stop_app`/`restart_app` queue the action (HTTP 202 — poll `list_apps` for the new status). Stopping or restarting a SYSTEM app interrupts a firmware-managed result source (recording rules fed by it go silent), so those calls require `confirm=true`. Building new apps: use the [recamera-pysdk](https://github.com/Seeed-Studio/recamera-pro-ext-api/tree/main/skill/recamera-pysdk) skill.
 
@@ -150,9 +152,11 @@ Returns `{mode, mode_name, mqtt, http, uart, templates}` — the shared pipeline
 | `stop_capture` | `device_name` | — |
 | `capture_image` | `device_name` | `output`, `timeout` |
 
-`format` is `JPG`, `RAW`, or `MP4`. `output` is an absolute **on-device** directory under a mounted storage slot, not a local directory. Omit it to use the selected slot. `capture_image` waits for completion and returns the event, remote path, size, and inline base64 content.
+`format` is `JPG`, `RAW`, or `MP4`. `output` is an absolute **on-device** directory under a mounted storage slot, not a local directory. Omit it to use the selected slot. `capture_image` waits for completion and returns the event, remote path, size, and inline base64 content. Standalone capture APIs are not subject to the trigger-recording internal-storage blacklist.
 
 ## Storage
+
+Trigger recording requires a non-internal slot; Vigil rejects internal `/dev/mmcblk0p8` as a recording target. This does not prevent reading existing files from internal mounts or using standalone capture.
 
 | Command | Required keys | Optional keys |
 |---|---|---|

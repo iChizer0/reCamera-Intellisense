@@ -100,7 +100,7 @@ def get_storage_status(device_name: Optional[str] = None) -> List[Dict[str, Any]
     """List the storage slots (each as a dict)."""
     dev = _config.resolve(device_name)
     data = _http.get_json(dev, PATH_STATUS) or {}
-    data_dir = data.get("sDataDirName", "") or ""
+    data_dir = data.get("sDataDirPath") or data.get("sDataDirName") or ""
     slots = data.get("lSlots") or []
     return [_parse_slot(s, data_dir) for s in slots if isinstance(s, dict)]
 
@@ -227,21 +227,44 @@ def storage_task_cancel(
     return resp if isinstance(resp, dict) else {}
 
 
+def _is_trigger_recording_slot(slot: Dict[str, Any]) -> bool:
+    """Internal storage is not an eligible target for trigger recording."""
+    return (
+        not slot.get("internal", False)
+        and slot["dev_path"] != DEFAULT_INTERNAL_DEV_PATH
+    )
+
+
 def ensure_storage(device_name: Optional[str] = None, *, timeout_s: float = 3.0) -> None:
-    """Ensure one slot is enabled with rotate-quota on (mirrors Rust `storage::ensure_storage`)."""
+    """Ensure a non-internal slot is enabled with quota rotation for recording.
+
+    This helper is for trigger recording only; standalone capture keeps its own
+    output resolution and internal-storage fallback.
+    """
     slots = get_storage_status(device_name)
-    if not any(s["enabled"] for s in slots):
+    if not any(
+        _is_trigger_recording_slot(s) and s["enabled"] for s in slots
+    ):
         default = next(
-            (s for s in slots if s["dev_path"] == DEFAULT_INTERNAL_DEV_PATH), None
+            (
+                s for s in slots
+                if _is_trigger_recording_slot(s) and s["selected"]
+            ),
+            None,
         )
         if default is None:
+            default = next(
+                (s for s in slots if _is_trigger_recording_slot(s)), None
+            )
+        if default is None:
             raise ValueError(
-                f"Default storage '{DEFAULT_INTERNAL_DEV_PATH}' not found; "
-                "call set_storage_slot to pick one."
+                "No non-internal storage slot found for trigger recording. "
+                "Provision a non-internal storage slot, then call "
+                "set_storage_slot to select it."
             )
         set_storage_slot(device_name, by_dev_path=default["dev_path"])
         print(
-            f"note: auto-enabled internal storage slot {default['dev_path']} "
+            f"note: auto-enabled non-internal storage slot {default['dev_path']} "
             "with quota rotation",
             file=sys.stderr,
         )
@@ -266,7 +289,11 @@ def ensure_storage(device_name: Optional[str] = None, *, timeout_s: float = 3.0)
         )
         return
     for s in slots:
-        if s["enabled"] and not s["quota_rotate"]:
+        if (
+            _is_trigger_recording_slot(s)
+            and s["enabled"]
+            and not s["quota_rotate"]
+        ):
             configure_storage_quota(
                 device_name,
                 dev_path=s["dev_path"],

@@ -53,10 +53,16 @@ For `set_detection_rules rules=[...]` (and the `inference_set` trigger):
   frames (AcousticsLab hops are ~960 ms apart, so N hops ≈ N seconds).
 - `set_detection_rules` validates source ids and labels against
   `get_record_sources` and fails loudly on mismatches; it also enables the
-  rule pipeline with a JPG writer and auto-enables internal storage
-  (disable via `ensure_writer=false` / `ensure_storage=false`).
+  rule pipeline with a JPG writer and ensures a non-internal storage slot for
+  trigger recording (disable via `ensure_writer=false` / `ensure_storage=false`).
+  It never auto-selects internal `/dev/mmcblk0p8`; if no non-internal slot is
+  available, connect/provision one and select it with `set_storage_slot`.
 
 ## Recording sources
+
+AcousticsLab is stopped by default. Run `start_app app_id=acousticslab`, poll
+`list_apps` until it is running, and then discover its classes. The example
+below assumes that explicit start has completed.
 
 `get_record_sources` → the recording-rule sources this firmware exposes:
 
@@ -117,8 +123,8 @@ Normalized event (from `get_detection_events` / `wait_event`):
 
 ```json
 {"timestamp": "2026-04-20T12:34:56Z", "timestamp_unix_ms": 1745152496000,
- "rule_name": "front-door-person", "snapshot_path": "/mnt/rc_mmcblk0p8/reCamera/....jpg",
- "file_events": [{"op": "ADDED", "path": "/mnt/rc_mmcblk0p8/reCamera/....jpg",
+ "rule_name": "front-door-person", "snapshot_path": "/mnt/rc_mmcblk1p1/DCIM/100RECAM/....jpg",
+ "file_events": [{"op": "ADDED", "path": "/mnt/rc_mmcblk1p1/DCIM/100RECAM/....jpg",
                   "size": 12345, "event_uid": 1, "timestamp": 1745152496001}]}
 ```
 
@@ -160,6 +166,9 @@ interval 0.25 s (`poll_interval_s`).
 - `output` must be an absolute on-device directory under a mounted slot
   (`get_storage_status` → `mount_path`); omit it to use the selected slot.
   Device error code 30022 means the path is outside a mount.
+- Standalone capture is **not** subject to the trigger-recording internal-storage
+  blacklist. `capture_image` retains its `/mnt/rc_mmcblk0p8/DCIM/100RECAM`
+  fallback when no enabled slot supplies an output directory.
 - `stop_capture` ends a running MP4/RAW capture (no-op for JPG).
 
 ## Records and files
@@ -182,13 +191,16 @@ interval 0.25 s (`poll_interval_s`).
 `get_storage_status` → list of slots, key fields per slot:
 
 ```json
-{"dev_path": "/dev/mmcblk0p8", "mount_path": "/mnt/rc_mmcblk0p8",
- "enabled": true, "selected": true, "state": "IDLE", "removable": false,
- "size_bytes": 0, "free_bytes": 0, "quota_limit_bytes": -1, "quota_rotate": true,
- "data_dir": "reCamera"}
+{"dev_path": "/dev/mmcblk1p1", "mount_path": "/mnt/rc_mmcblk1p1",
+ "enabled": true, "selected": true, "state": "READY", "removable": false,
+ "internal": false, "size_bytes": 0, "free_bytes": 0,
+ "quota_limit_bytes": -1, "quota_rotate": true, "data_dir": "DCIM/100RECAM"}
 ```
 
-- The record data root is `mount_path + "/" + data_dir`.
+- The record data root is `mount_path + "/" + data_dir`; current firmware
+  reports `data_dir` as `sDataDirPath` (legacy `sDataDirName` is also accepted).
+- Trigger recording rejects internal `/dev/mmcblk0p8`; provision and select a
+  non-internal slot. Existing files on internal mounts remain readable.
 - `set_storage_slot by_dev_path=…` enables a slot (both selectors empty =
   disable all). `configure_storage_quota dev_path=… quota_limit_bytes=-1
   quota_rotate=true` sets rotation; `-1` = unlimited.
@@ -229,6 +241,9 @@ profile are stored but have no visible effect until that profile goes live.
 Example: `rcl set_image_settings section=adjustment 'values={"saturation":80}'`
 
 ## Acoustic heads
+
+AcousticsLab is **stopped by default**. Start it with
+`start_app app_id=acousticslab` and poll `list_apps` before these operations.
 
 - `get_active_acoustic_model` → `{runtime_head_id, labels, n_classes?, sha256?}`
   or `null` when the AcousticsLab app is stopped. `labels` feeds the
